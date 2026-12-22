@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartdine-postgres
+    environment:
+      POSTGRES_DB: smartdine
+      POSTGRES_USER: smartdine
+      POSTGRES_PASSWORD: smartdine
+    ports:
+      - "5432:5432"
+    volumes:
+      - smartdine-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartdine -d smartdine"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  smartdine-postgres-data:

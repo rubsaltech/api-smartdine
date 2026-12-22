@@ -1,0 +1,28 @@
+# Production profile (SPRING_PROFILES_ACTIVE=prod). Every secret comes from the environment and has
+# NO default here: if one is missing the server refuses to start instead of running insecurely.
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:5432}/${DB_NAME}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    show-sql: false
+
+server:
+  # behind the HTTPS proxy (Caddy): trust its X-Forwarded-* headers
+  forward-headers-strategy: framework
+  error:
+    include-stacktrace: never
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  platform-admin:
+    password: ${PLATFORM_ADMIN_PASSWORD}
+
+logging:
+  level:
+    root: INFO
+    com.rubsaltech.smartdine: INFO

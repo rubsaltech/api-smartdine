@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:smartdine}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:qwerty}
+  jpa:
+    show-sql: true
+
+logging:
+  level:
+    com.rubsaltech.smartdine: DEBUG

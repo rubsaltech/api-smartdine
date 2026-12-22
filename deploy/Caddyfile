@@ -1,0 +1,16 @@
+# HTTPS for the backend: https://api.DOMAIN -> backend:8081. Certificates are created/renewed automatically.
+{
+	email {$ACME_EMAIL}
+}
+
+api.{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 8MB
+	}
+	reverse_proxy backend:8081
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

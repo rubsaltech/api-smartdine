@@ -1,0 +1,85 @@
+# Backend CI/CD: push to main -> tests -> copy to the VPS -> rebuild + restart (deploy/update.sh).
+# Setup: deploy/DEPLOY.md. Secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY, optional VPS_PORT.
+name: Backend - test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Unit + PostgreSQL integration tests
+        run: chmod +x mvnw && ./mvnw -B -q test
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+      APP_DIR: /opt/smartdine-backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH key and login check
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          test -n "$VPS_SSH_KEY" || { echo "::error::Secret VPS_SSH_KEY is missing (see deploy/DEPLOY.md)"; exit 1; }
+          test -n "$VPS_HOST" || { echo "::error::Secret VPS_HOST is missing"; exit 1; }
+          test -n "$VPS_USER" || { echo "::error::Secret VPS_USER is missing"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          KEY="$VPS_SSH_KEY"
+          # accepted: the key as one base64 line (base64 -w0 ~/.ssh/github_deploy), or the normal multi-line text
+          if ! printf '%s' "$KEY" | grep -q -- '-----BEGIN'; then
+            KEY=$(printf '%s' "$KEY" | tr -d ' \r\n' | base64 -d 2>/dev/null) \
+              || { echo "::error::VPS_SSH_KEY is neither a private key nor base64 of one"; exit 1; }
+          fi
+          if printf '%s' "$KEY" | grep -q 'PuTTY-User-Key-File'; then
+            echo "::error::VPS_SSH_KEY is a PuTTY .ppk key - use the OpenSSH key created on the server"; exit 1
+          fi
+          # undo what copying from Windows/PuTTY often adds: CR line ends, spaces, blank lines
+          printf '%s\n' "$KEY" | tr -d '\r' | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' | sed '/^$/d' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            echo "::error::VPS_SSH_KEY is damaged or incomplete - create the secret again (deploy/DEPLOY.md step 3)"
+            echo "first line: $(head -1 ~/.ssh/deploy_key | cut -c1-40)   lines: $(wc -l < ~/.ssh/deploy_key)"
+            exit 1
+          fi
+          echo "key ok: $(ssh-keygen -l -f ~/.ssh/deploy_key)"
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o BatchMode=yes -o ConnectTimeout=20 "$VPS_USER@$VPS_HOST" "mkdir -p $APP_DIR/deploy" \
+            || { echo "::error::The VPS refused the key. On the server: cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys"; exit 1; }
+          echo "login to the VPS works"
+
+      - name: Copy code to the server
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -p $VPS_PORT" \
+            --exclude '.git/' --exclude 'target/' --exclude '.idea/' \
+            --exclude 'deploy/.env' --exclude 'deploy/deployed-versions.log' \
+            ./ "$VPS_USER@$VPS_HOST:$APP_DIR/"
+
+      - name: Back up, rebuild and restart
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
+            "cd $APP_DIR/deploy && chmod +x *.sh && ./update.sh ${GITHUB_SHA::7}"
